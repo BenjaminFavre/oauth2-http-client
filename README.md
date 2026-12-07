@@ -58,7 +58,8 @@ $assertion = new PrivateKeyJwtAssertion(
     $privateKey,
     'the-private-key-passphrase', // Empty string for an unencrypted key
     'the-registered-key-id',      // Optional; no fingerprint is calculated automatically
-    60                           // Assertion lifetime in seconds; defaults to 60
+    60,                          // Assertion lifetime in seconds; defaults to 60
+    'RS256'                      // Signing algorithm; defaults to RS256
 );
 $grantType = new PrivateKeyJwtClientCredentialsGrantType(
     $httpClient,
@@ -70,8 +71,21 @@ $httpClient = new OAuthHttpClient($httpClient, $grantType);
 ```
 
 Register the corresponding public key or certificate with the OAuth server according to its requirements.
-The private key must be RSA with at least 2048 bits. Assertions use RS256, `iss` and `sub` equal to the client ID,
-an optional `kid`, integer `iat` and `exp` values, and a fresh random `jti` on every token request.
+The signing algorithm must match the private key and be supported by the OAuth server:
+
+| Algorithm | Private key requirement |
+| --- | --- |
+| `RS256`, `RS384`, `RS512` | RSA with at least 2048 bits |
+| `ES256` | EC P-256 (`prime256v1`) |
+| `ES384` | EC P-384 (`secp384r1`) |
+| `ES512` | EC P-521 (`secp521r1`) |
+
+RS256 remains the default. The optional fifth `$algorithm` argument selects the algorithm; for example,
+`new PrivateKeyJwtAssertion($ecPrivateKey, algorithm: 'ES256')` uses a P-256 private key.
+The key type and EC curve are validated against the selected algorithm. RSA keys below 2048 bits are always rejected.
+All six algorithms work with PHP 8.0 and later; no additional runtime package is needed.
+Assertions use `iss` and `sub` equal to the client ID, an optional `kid`, integer `iat` and `exp` values,
+and a fresh random `jti` on every token request. ECDSA signatures use the fixed-width JWS format required by RFC 7518.
 The token URL is used as `aud` by default; pass a fifth `$audience` argument to the grant when your server requires a different value.
 Only `client_id`, `client_assertion_type`, `client_assertion` and `grant_type` are sent in the form body; no client secret or Basic authentication is added.
 Use an HTTPS token endpoint and a token HTTP client without preconfigured client-secret authentication.
@@ -246,4 +260,4 @@ public function __construct(
 ## Development
 
 Run `composer install`, then `composer test` and `composer analyse`.
-The JWT tests generate synthetic keys, verify signatures independently with the public key, and use Symfony's mock HTTP client; they do not contact an OAuth server.
+The JWT tests generate synthetic RSA and EC keys, verify signatures independently with the public key, and use Symfony's mock HTTP client; they do not contact an OAuth server.

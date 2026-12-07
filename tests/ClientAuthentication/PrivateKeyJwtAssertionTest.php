@@ -156,12 +156,13 @@ class PrivateKeyJwtAssertionTest extends TestCase
         new PrivateKeyJwtAssertion($publicKey);
     }
 
-    public function testRejectsSmallRsaKey(): void
+    /** @dataProvider rsaAlgorithms */
+    public function testRejectsSmallRsaKey(string $algorithm): void
     {
         [$privateKey] = KeyPair::rsa(1024);
         $this->expectException(InvalidArgumentException::class);
 
-        new PrivateKeyJwtAssertion($privateKey);
+        new PrivateKeyJwtAssertion($privateKey, '', null, 60, $algorithm);
     }
 
     public function testRejectsEcKeyForRs256(): void
@@ -169,6 +170,120 @@ class PrivateKeyJwtAssertionTest extends TestCase
         $this->expectException(InvalidArgumentException::class);
 
         new PrivateKeyJwtAssertion(KeyPair::ec());
+    }
+
+    /** @dataProvider rsaSignatures */
+    public function testRsaAlgorithms(string $algorithm, int $digest, int $bits): void
+    {
+        [$privateKey, $publicKey] = KeyPair::rsa($bits);
+        $parts = explode('.', (new PrivateKeyJwtAssertion($privateKey, '', null, 60, $algorithm))->create('client', 'audience'));
+
+        self::assertSame($algorithm, $this->decodeJson($parts[0])['alg']);
+        self::assertSame(intdiv($bits, 8), strlen($this->decode($parts[2])));
+        self::assertSame(1, openssl_verify($parts[0] . '.' . $parts[1], $this->decode($parts[2]), $publicKey, $digest));
+        self::assertSame(0, openssl_verify($parts[0] . '.' . $parts[1], $this->decode($parts[2]), $publicKey, $digest === OPENSSL_ALGO_SHA256 ? OPENSSL_ALGO_SHA384 : OPENSSL_ALGO_SHA256));
+    }
+
+    public static function rsaAlgorithms(): array
+    {
+        return [['RS256'], ['RS384'], ['RS512']];
+    }
+
+    public static function rsaSignatures(): array
+    {
+        $cases = [];
+        foreach (['RS256' => OPENSSL_ALGO_SHA256, 'RS384' => OPENSSL_ALGO_SHA384, 'RS512' => OPENSSL_ALGO_SHA512] as $algorithm => $digest) {
+            foreach ([2048, 4096] as $bits) {
+                $cases[$algorithm . '-' . $bits] = [$algorithm, $digest, $bits];
+            }
+        }
+
+        return $cases;
+    }
+
+    /** @dataProvider ecSignatures */
+    public function testEcAlgorithms(string $algorithm, string $curve, int $digest, int $signatureLength, string $passphrase): void
+    {
+        [$privateKey, $publicKey] = KeyPair::ecPair($curve, $passphrase);
+        $assertion = new PrivateKeyJwtAssertion($privateKey, $passphrase, 'ec-key', 60, $algorithm);
+
+        // Multiple signatures exercise DER sign padding and fixed-width integer padding.
+        for ($i = 0; $i < 16; ++$i) {
+            $parts = explode('.', $assertion->create('client', 'audience'));
+            self::assertSame(['alg' => $algorithm, 'typ' => 'JWT', 'kid' => 'ec-key'], $this->decodeJson($parts[0]));
+            $signature = $this->decode($parts[2]);
+            self::assertSame($signatureLength, strlen($signature));
+            $der = self::ecSignatureToDer($signature);
+            self::assertSame(1, openssl_verify($parts[0] . '.' . $parts[1], $der, $publicKey, $digest));
+            self::assertSame(0, openssl_verify($parts[0] . '.' . $parts[1] . 'x', $der, $publicKey, $digest));
+        }
+    }
+
+    public static function ecSignatures(): array
+    {
+        $cases = [];
+        foreach ([['ES256', 'prime256v1', OPENSSL_ALGO_SHA256, 64], ['ES384', 'secp384r1', OPENSSL_ALGO_SHA384, 96], ['ES512', 'secp521r1', OPENSSL_ALGO_SHA512, 132]] as $settings) {
+            foreach (['', 'synthetic EC passphrase'] as $passphrase) {
+                $cases[$settings[0] . ($passphrase === '' ? '-plain' : '-encrypted')] = [...$settings, $passphrase];
+            }
+        }
+
+        return $cases;
+    }
+
+    /** @dataProvider mismatchedKeys */
+    public function testRejectsMismatchedKeyOrCurve(string $algorithm, ?string $curve): void
+    {
+        $privateKey = $curve === null ? KeyPair::rsa()[0] : KeyPair::ec($curve);
+        $this->expectException(InvalidArgumentException::class);
+
+        new PrivateKeyJwtAssertion($privateKey, '', null, 60, $algorithm);
+    }
+
+    public static function mismatchedKeys(): array
+    {
+        return [
+            ['RS256', 'prime256v1'],
+            ['RS384', 'secp384r1'],
+            ['RS512', 'secp521r1'],
+            ['ES256', null],
+            ['ES384', null],
+            ['ES512', null],
+            ['ES256', 'secp384r1'],
+            ['ES384', 'prime256v1'],
+            ['ES512', 'secp384r1'],
+            ['ES256', 'secp256k1'],
+        ];
+    }
+
+    /** @dataProvider unsupportedAlgorithms */
+    public function testRejectsUnsupportedAlgorithm(string $algorithm): void
+    {
+        [$privateKey] = KeyPair::rsa();
+        $this->expectException(InvalidArgumentException::class);
+
+        new PrivateKeyJwtAssertion($privateKey, '', null, 60, $algorithm);
+    }
+
+    public static function unsupportedAlgorithms(): array
+    {
+        return [['none'], ['HS256'], ['PS256'], ['rs256'], ['SHA256'], ['']];
+    }
+
+    /** Independently encode the two fixed-width JWS integers for verification by OpenSSL. */
+    private static function ecSignatureToDer(string $signature): string
+    {
+        $partLength = intdiv(strlen($signature), 2);
+        $sequence = '';
+        foreach (str_split($signature, $partLength) as $integer) {
+            $integer = ltrim($integer, "\x00");
+            if ($integer === '' || (ord($integer[0]) & 0x80) !== 0) {
+                $integer = "\x00" . $integer;
+            }
+            $sequence .= "\x02" . chr(strlen($integer)) . $integer;
+        }
+
+        return "\x30" . (strlen($sequence) >= 128 ? "\x81" : '') . chr(strlen($sequence)) . $sequence;
     }
 
     private function decodeJson(string $value): array

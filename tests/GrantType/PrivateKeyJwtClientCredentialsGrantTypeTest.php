@@ -69,6 +69,27 @@ class PrivateKeyJwtClientCredentialsGrantTypeTest extends TestCase
         self::assertNull($grant->getTokens()->getRefreshToken());
     }
 
+    public function testClientCredentialsWithEcAssertion(): void
+    {
+        $client = new MockHttpClient(function (string $method, string $url, array $options): MockResponse {
+            parse_str($options['body'], $body);
+            self::assertSame('POST', $method);
+            self::assertSame(['grant_type', 'client_id', 'client_assertion_type', 'client_assertion'], array_keys($body));
+            self::assertSame('client_credentials', $body['grant_type']);
+            self::assertSame('client', $body['client_id']);
+            $parts = explode('.', $body['client_assertion']);
+            $header = json_decode(base64_decode(strtr($parts[0], '-_', '+/')), true, 512, JSON_THROW_ON_ERROR);
+            self::assertSame('ES256', $header['alg']);
+            self::assertSame(64, strlen(base64_decode(strtr($parts[2], '-_', '+/'))));
+
+            return new MockResponse('{"access_token":"ec-access-token"}');
+        });
+        $assertion = new PrivateKeyJwtAssertion(KeyPair::ec(), '', null, 60, 'ES256');
+        $grant = new PrivateKeyJwtClientCredentialsGrantType($client, 'https://oauth.example/token', 'client', $assertion);
+
+        self::assertSame('ec-access-token', $grant->getTokens()->getAccessToken());
+    }
+
     public function testDecoratorCachesAndRenewsUsingAFreshAssertion(): void
     {
         [$privateKey] = KeyPair::rsa();
