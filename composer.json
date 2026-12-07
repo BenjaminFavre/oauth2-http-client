@@ -18,6 +18,7 @@
     "require": {
         "php": "^8.0",
         "ext-json": "*",
+        "ext-openssl": "*",
         "symfony/cache-contracts": "^3.0",
         "symfony/http-client-contracts": "^3.0"
     },
@@ -37,6 +38,11 @@
             "BenjaminFavre\\OAuthHttpClient\\": "src/"
         }
     },
+    "autoload-dev": {
+        "psr-4": {
+            "BenjaminFavre\\OAuthHttpClient\\Tests\\": "tests/"
+        }
+    },
     "config": {
         "allow-plugins": {
             "dealerdirect/phpcodesniffer-composer-installer": false,
@@ -46,6 +52,7 @@
     "scripts": {
         "analyse": "psalm",
         "check-style": "ecs check",
-        "fix-style": "ecs check --fix"
+        "fix-style": "ecs check --fix",
+        "test": "phpunit"
     }
 }

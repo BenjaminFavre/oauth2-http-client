@@ -1,6 +1,12 @@
 CHANGELOG
 =========
 
+Unreleased
+----------
+
+* Add RFC 7523 private key JWT client authentication for the client credentials grant using RS256 and OpenSSL.
+* Add configurable assertion lifetime, key ID and audience without changing the existing grant types.
+
 2.0
 ---
 

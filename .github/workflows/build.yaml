@@ -112,3 +112,6 @@ jobs:
 
             -   name: "Static analysis"
                 run: "composer analyse"
+
+            -   name: "Run tests"
+                run: "composer test"

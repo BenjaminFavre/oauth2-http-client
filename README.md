@@ -3,7 +3,7 @@
 A decorator for the [Symfony HTTP Client](https://symfony.com/doc/current/http_client.html) that helps you call APIs endpoints protected with OAuth 2.
 It handles all the authentication protocol with the OAuth 2 server and let you focus solely on making your business API calls.
 
-Designed to be minimalist and lightweight, it has literally no dependency at all, apart the Symfony Contracts of course; and it requires only the PHP JSON extension.
+Designed to be minimalist and lightweight, it depends only on the Symfony Contracts and the PHP JSON and OpenSSL extensions.
 
 OAuth 2 is a relatively complex protocol which offers to authenticate in a wide variety of manners (called Grant Types in the OAuth jargon).
 This decorator aims to provide all standard Grant Types out of the box. Too often however, the OAuth 2 server you will have to authenticate to will not follow strict OAuth 2 standard.
@@ -36,6 +36,50 @@ $httpClient = new OAuthHttpClient($httpClient, $grantType);
 // $httpClient->request(...);
 ```
 
+### Private key JWT client authentication
+
+Use `PrivateKeyJwtClientCredentialsGrantType` for the client credentials flow with private key JWT authentication.
+It implements the client authentication profile from [RFC 7523, sections 2.2 and 3](https://www.rfc-editor.org/rfc/rfc7523.html#section-2.2).
+The grant remains `client_credentials`; the signed JWT replaces the client secret.
+
+```php
+use BenjaminFavre\OAuthHttpClient\ClientAuthentication\PrivateKeyJwtAssertion;
+use BenjaminFavre\OAuthHttpClient\GrantType\PrivateKeyJwtClientCredentialsGrantType;
+use BenjaminFavre\OAuthHttpClient\OAuthHttpClient;
+use Symfony\Component\HttpClient\HttpClient;
+
+$httpClient = HttpClient::create();
+$privateKey = file_get_contents('/secure/path/private_key.pem');
+if ($privateKey === false) {
+    throw new RuntimeException('Unable to read the private key.');
+}
+
+$assertion = new PrivateKeyJwtAssertion(
+    $privateKey,
+    'the-private-key-passphrase', // Empty string for an unencrypted key
+    'the-registered-key-id',      // Optional; no fingerprint is calculated automatically
+    60                           // Assertion lifetime in seconds; defaults to 60
+);
+$grantType = new PrivateKeyJwtClientCredentialsGrantType(
+    $httpClient,
+    'https://oauth.example.com/token',
+    'the-client-id',
+    $assertion
+);
+$httpClient = new OAuthHttpClient($httpClient, $grantType);
+```
+
+Register the corresponding public key or certificate with the OAuth server according to its requirements.
+The private key must be RSA with at least 2048 bits. Assertions use RS256, `iss` and `sub` equal to the client ID,
+an optional `kid`, integer `iat` and `exp` values, and a fresh random `jti` on every token request.
+The token URL is used as `aud` by default; pass a fifth `$audience` argument to the grant when your server requires a different value.
+Only `client_id`, `client_assertion_type`, `client_assertion` and `grant_type` are sent in the form body; no client secret or Basic authentication is added.
+Use an HTTPS token endpoint and a token HTTP client without preconfigured client-secret authentication.
+
+This implementation targets the original RFC 7523 profile (`typ: JWT`). The JWT is a client assertion, not the access token returned by the OAuth server.
+It does not implement the JWT bearer authorization grant from section 2.1 or change the decorator's caching, refresh or retry behavior.
+The assertion signer can also be used from a custom `GrantTypeInterface` implementation.
+
 ## How it works
 
 Each time you make an HTTP request, the decorator will:
@@ -51,9 +95,10 @@ Implement any of the following interfaces in order to customize the relevant aut
 ### GrantTypeInterface
 
 A class in charge of fetching an access token from the OAuth server.
-The decorator comes with four standard grant types:
+The decorator comes with the following grant implementations:
 - AuthorizationCodeGrantType;
 - ClientCredentialsGrantType;
+- PrivateKeyJwtClientCredentialsGrantType (client credentials with private key JWT authentication);
 - PasswordGrantType;
 - RefreshTokenGrantType.
 
@@ -197,3 +242,8 @@ public function __construct(
 ) {
 }
 ```
+
+## Development
+
+Run `composer install`, then `composer test` and `composer analyse`.
+The JWT tests generate synthetic keys, verify signatures independently with the public key, and use Symfony's mock HTTP client; they do not contact an OAuth server.
