@@ -74,6 +74,10 @@ A class in charge of checking if the API call failed because of a token expirati
 By default, the decorator uses StatusCode401ResponseChecker that identifies 401 response codes as the signal the access token needs to be renewed.
 It can lead to false positives (401 response code can be returned for other reasons than token expiration), so you can implement the interface if your OAuth server returns exploitable fine-grained error reasons.
 
+## Third-party integrations
+
+- [`idfocus/oauth2-http-client-jwt`](https://packagist.org/packages/idfocus/oauth2-http-client-jwt) adds private key JWT client authentication (`private_key_jwt`) to the client credentials grant. This optional package is maintained by [IDFocus](https://github.com/IDFocus/oauth2-http-client-jwt) and requires PHP 8.2 or later.
+
 ## Full Symfony-specific example
 
 Here is a full example of how to use this library inside a Symfony application.
